@@ -1,0 +1,30 @@
+.DS_Store
+*.log
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# Build outputs
+client/.next/
+client/out/
+client/build/
+server/dist/
+server/.serverless/
+
+# Prisma generated client
+server/generated/prisma/
+
+# Coverage and caches
+coverage/
+.turbo/
+*.tsbuildinfo
+
+# Local debug artifacts
+.dbg/

@@ -1,0 +1,95 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ProjectRole {
+  OWNER
+  MEMBER
+}
+
+model User {
+  id           String          @id @default(cuid())
+  email        String          @unique
+  passwordHash String
+  name         String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  projectsOwned Project[]      @relation("project_owner")
+  memberships   ProjectMember[]
+  meetings      Meeting[]      @relation("meeting_creator")
+}
+
+model Project {
+  id        String          @id @default(cuid())
+  name      String
+  ownerId   String
+  owner     User            @relation("project_owner", fields: [ownerId], references: [id], onDelete: Cascade)
+  slackChannelEmail String?
+  teamsChannelEmail String?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  members   ProjectMember[]
+  meetings  Meeting[]
+
+  @@index([ownerId])
+}
+
+model ProjectMember {
+  id        String      @id @default(cuid())
+  projectId String
+  userId    String
+  role      ProjectRole @default(MEMBER)
+  createdAt DateTime    @default(now())
+
+  project   Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+}
+
+model Meeting {
+  id             String            @id @default(cuid())
+  title          String?
+  projectId      String
+  project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdById    String
+  createdBy      User              @relation("meeting_creator", fields: [createdById], references: [id], onDelete: Cascade)
+  startedAt      DateTime          @default(now())
+  endedAt        DateTime?
+  transcriptText String            @default("")
+  summaryJson    Json?
+  summaryModel   String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  chunks         TranscriptChunk[]
+
+  @@index([startedAt])
+  @@index([projectId, startedAt])
+  @@index([createdById, startedAt])
+}
+
+model TranscriptChunk {
+  id        String   @id @default(cuid())
+  meetingId String
+  meeting   Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  speaker   String?
+  text      String
+  at        DateTime @default(now())
+  createdAt DateTime @default(now())
+
+  @@index([meetingId, at])
+}

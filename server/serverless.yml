@@ -1,0 +1,38 @@
+service: ai-notetaker-api
+
+frameworkVersion: "4"
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  region: ${opt:region, "ap-south-1"}
+  stage: ${opt:stage, "dev"}
+  httpApi:
+    cors: true
+  environment:
+    IS_LAMBDA: "1"
+
+functions:
+  api:
+    handler: src/lambda.handler
+    events:
+      - httpApi: "*"
+
+build:
+  esbuild:
+    bundle: true
+    minify: false
+    sourcemap: true
+    platform: node
+    target: node20
+    format: cjs
+    external:
+      - pg-native
+
+package:
+  patterns:
+    - generated/prisma/**
+    - node_modules/.prisma/**
+    - prisma/**
+    - "!node_modules/playwright/**"
+    - "!node_modules/playwright-core/**"
