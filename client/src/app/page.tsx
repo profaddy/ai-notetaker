@@ -1,7 +1,26 @@
 "use client";
 
 import styles from "./page.module.css";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+
+const TOKEN_STORAGE_KEY = "ainotetaker_token";
+const TOKEN_CHANGE_EVENT = "ainotetaker_token_change";
+
+function subscribeTokenStore(callback: () => void) {
+  if (typeof window === "undefined") return () => {};
+  const onChange = () => callback();
+  window.addEventListener("storage", onChange);
+  window.addEventListener(TOKEN_CHANGE_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(TOKEN_CHANGE_EVENT, onChange);
+  };
+}
+
+function getTokenSnapshot() {
+  if (typeof window === "undefined") return "";
+  return localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
+}
 
 type MeetingListItem = {
   id: string;
@@ -49,10 +68,7 @@ type Project = { id: string; name: string; updatedAt: string; ownerId: string; s
 export default function Home() {
   const apiBase = useMemo(() => process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000", []);
 
-  const [token, setToken] = useState<string>(() => {
-    if (typeof window === "undefined") return "";
-    return localStorage.getItem("ainotetaker_token") ?? "";
-  });
+  const token = useSyncExternalStore(subscribeTokenStore, getTokenSnapshot, () => "");
   const [user, setUser] = useState<User | null>(null);
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
@@ -101,9 +117,9 @@ export default function Home() {
 
   function applyToken(nextToken: string) {
     const t = nextToken.trim();
-    setToken(t);
     if (!t) {
-      localStorage.removeItem("ainotetaker_token");
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+      window.dispatchEvent(new Event(TOKEN_CHANGE_EVENT));
       setUser(null);
       setProjects([]);
       setSelectedProjectId("");
@@ -113,7 +129,8 @@ export default function Home() {
       clearSelectedMeeting();
       return;
     }
-    localStorage.setItem("ainotetaker_token", t);
+    localStorage.setItem(TOKEN_STORAGE_KEY, t);
+    window.dispatchEvent(new Event(TOKEN_CHANGE_EVENT));
   }
 
   function clearSelectedMeeting() {

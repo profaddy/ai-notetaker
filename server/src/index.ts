@@ -121,30 +121,50 @@ type BotManager = {
 };
 
 let bot: BotManager | null = null;
+let botLoader: Promise<BotManager | null> | null = null;
 
-if (botEnabled) {
-  const mod = await import("./meetBot");
-  bot = new mod.MeetBotManager({
-    env: {
-      headless: env.BOT_HEADLESS ? !["0", "false", "no"].includes(env.BOT_HEADLESS.toLowerCase()) : true,
-      userDataDir: env.BOT_USER_DATA_DIR || undefined,
-      botName: env.BOT_NAME ?? "AI Note Taker",
-    },
-    onTranscriptChunk: async ({ meetingId, speaker, text, at }) => {
-      await prisma.transcriptChunk.create({
-        data: {
-          meetingId,
-          speaker,
-          text,
-          at,
+async function getBotManager() {
+  if (!botEnabled) return null;
+  if (bot) return bot;
+  if (!botLoader) {
+    botLoader = (async () => {
+      const mod = (await eval('import("./meetBot")')) as {
+        MeetBotManager: new (args: {
+          env: { headless: boolean; userDataDir?: string; botName: string };
+          onTranscriptChunk: (args: { meetingId: string; speaker?: string; text: string; at: Date }) => Promise<void>;
+          onMeetingEnded: (args: { meetingId: string }) => Promise<void>;
+        }) => BotManager;
+      };
+
+      bot = new mod.MeetBotManager({
+        env: {
+          headless: env.BOT_HEADLESS ? !["0", "false", "no"].includes(env.BOT_HEADLESS.toLowerCase()) : true,
+          userDataDir: env.BOT_USER_DATA_DIR || undefined,
+          botName: env.BOT_NAME ?? "AI Note Taker",
+        },
+        onTranscriptChunk: async ({ meetingId, speaker, text, at }) => {
+          await prisma.transcriptChunk.create({
+            data: {
+              meetingId,
+              speaker,
+              text,
+              at,
+            },
+          });
+          await appendTranscriptToMeeting(meetingId, speaker, text, at);
+        },
+        onMeetingEnded: async ({ meetingId }) => {
+          await finalizeMeeting(meetingId);
         },
       });
-      await appendTranscriptToMeeting(meetingId, speaker, text, at);
-    },
-    onMeetingEnded: async ({ meetingId }) => {
-      await finalizeMeeting(meetingId);
-    },
-  });
+
+      return bot;
+    })().catch((error) => {
+      botLoader = null;
+      throw error;
+    });
+  }
+  return botLoader;
 }
 
 const app = express();
@@ -504,7 +524,8 @@ const botJoinBody = z.object({
 
 app.post("/api/bot/join", async (req, res) => {
   if (!requireAuth(req, res)) return;
-  if (!bot) return res.status(501).json({ error: "Bot is disabled on this deployment" });
+  const botManager = await getBotManager();
+  if (!botManager) return res.status(501).json({ error: "Bot is disabled on this deployment" });
   const body = botJoinBody.safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: body.error.flatten() });
 
@@ -524,23 +545,25 @@ app.post("/api/bot/join", async (req, res) => {
   const meeting = await getMeetingIfUserCanAccess(req.user.id, meetingId);
   if (!meeting) return res.status(404).json({ error: "Meeting not found" });
 
-  const session = await bot.start({ meetingId, meetUrl: body.data.meetUrl });
+  const session = await botManager.start({ meetingId, meetUrl: body.data.meetUrl });
   res.status(201).json({ session, meetingId });
 });
 
 app.post("/api/bot/:sessionId/stop", async (req, res) => {
   if (!requireAuth(req, res)) return;
-  if (!bot) return res.status(501).json({ error: "Bot is disabled on this deployment" });
+  const botManager = await getBotManager();
+  if (!botManager) return res.status(501).json({ error: "Bot is disabled on this deployment" });
   const sessionId = req.params.sessionId;
-  const session = await bot.stop(sessionId);
+  const session = await botManager.stop(sessionId);
   if (!session) return res.status(404).json({ error: "Session not found" });
   res.json({ session });
 });
 
-app.get("/api/bot/sessions", (req, res) => {
+app.get("/api/bot/sessions", async (req, res) => {
   if (!requireAuth(req, res)) return;
-  if (!bot) return res.status(501).json({ error: "Bot is disabled on this deployment" });
-  res.json({ sessions: bot.listSessions() });
+  const botManager = await getBotManager();
+  if (!botManager) return res.status(501).json({ error: "Bot is disabled on this deployment" });
+  res.json({ sessions: botManager.listSessions() });
 });
 
 export { app };
@@ -989,7 +1012,7 @@ process.on("SIGTERM", async () => {
 
 function createPgPool(databaseUrl: string, rejectUnauthorized: boolean) {
   const url = new URL(databaseUrl);
-  const connectionString = `${url.protocol}//${url.username}:${url.password}@${url.hostname}${url.port ? `:${url.port}` : ""}${url.pathname}`;
+  const connectionString = url.toString();
 
   const needsSsl =
     url.searchParams.get("sslmode") === "require" ||

@@ -1,16 +1,35 @@
 service: ai-notetaker-api
 
-frameworkVersion: "4"
+frameworkVersion: "3"
+useDotenv: true
 
 provider:
   name: aws
   runtime: nodejs20.x
+  timeout: 29
   region: ${opt:region, "ap-south-1"}
   stage: ${opt:stage, "dev"}
   httpApi:
     cors: true
   environment:
     IS_LAMBDA: "1"
+    DATABASE_URL: ${env:DATABASE_URL}
+    DATABASE_SSL_REJECT_UNAUTHORIZED: ${env:DATABASE_SSL_REJECT_UNAUTHORIZED, ''}
+    AUTH_JWT_SECRET: ${env:AUTH_JWT_SECRET}
+    CORS_ORIGIN: ${env:CORS_ORIGIN, 'http://localhost:3000'}
+    OLLAMA_API_KEY: ${env:OLLAMA_API_KEY, ''}
+    OLLAMA_HOST: ${env:OLLAMA_HOST, 'https://ollama.com'}
+    OLLAMA_MODEL: ${env:OLLAMA_MODEL, 'gpt-oss:120b'}
+    SMTP_HOST: ${env:SMTP_HOST, ''}
+    SMTP_PORT: ${env:SMTP_PORT, ''}
+    SMTP_USER: ${env:SMTP_USER, ''}
+    SMTP_PASS: ${env:SMTP_PASS, ''}
+    SMTP_SECURE: ${env:SMTP_SECURE, ''}
+    SMTP_FROM: ${env:SMTP_FROM, ''}
+    ENABLE_BOT: ${env:ENABLE_BOT, 'false'}
+    BOT_HEADLESS: ${env:BOT_HEADLESS, 'true'}
+    BOT_USER_DATA_DIR: ${env:BOT_USER_DATA_DIR, ''}
+    BOT_NAME: ${env:BOT_NAME, 'AI Note Taker'}
 
 functions:
   api:
@@ -18,7 +37,10 @@ functions:
     events:
       - httpApi: "*"
 
-build:
+plugins:
+  - serverless-esbuild
+
+custom:
   esbuild:
     bundle: true
     minify: false
