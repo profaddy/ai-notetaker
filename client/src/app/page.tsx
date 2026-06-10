@@ -67,6 +67,8 @@ type Project = { id: string; name: string; updatedAt: string; ownerId: string; s
 
 export default function Home() {
   const apiBase = useMemo(() => process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000", []);
+  const showIncludeTranscriptOption = false;
+  const botUiEnabled = false;
 
   const token = useSyncExternalStore(subscribeTokenStore, getTokenSnapshot, () => "");
   const [user, setUser] = useState<User | null>(null);
@@ -138,6 +140,7 @@ export default function Home() {
     setMeeting(null);
     setChunks([]);
     setShowRawSummary(false);
+    setMeetUrl("");
     setBotSessionId("");
     setBotStatus("");
   }
@@ -322,12 +325,13 @@ export default function Home() {
       setError("Enter a channel email address.");
       return;
     }
+    const includeTranscript = showIncludeTranscriptOption ? includeTranscriptInShare : true;
     setError("");
     setBusy("share");
     try {
       const res = await apiFetch(`/api/meetings/${selectedMeetingId}/share/email`, {
         method: "POST",
-        body: JSON.stringify({ to: to.trim(), includeTranscript: includeTranscriptInShare }),
+        body: JSON.stringify({ to: to.trim(), includeTranscript }),
       });
       if (!res.ok) throw new Error(await res.text());
     } catch (e) {
@@ -337,8 +341,13 @@ export default function Home() {
     }
   }
 
+  /*
+    Bot UI is intentionally disabled because it is not stable yet.
+    Flip `botUiEnabled` to true to re-enable without re-implementing anything.
+  */
   async function refreshBotStatus(meetingId: string) {
     if (!token) return;
+    if (!botUiEnabled) return;
     setError("");
     try {
       const res = await apiFetch(`/api/bot/sessions`);
@@ -373,6 +382,7 @@ export default function Home() {
       setError("Paste a Google Meet URL first.");
       return;
     }
+    if (!botUiEnabled) return;
 
     setError("");
     setBusy("refresh");
@@ -393,6 +403,7 @@ export default function Home() {
   async function stopBot() {
     if (!token) return;
     if (!botSessionId) return;
+    if (!botUiEnabled) return;
     setError("");
     setBusy("refresh");
     try {
@@ -705,36 +716,38 @@ export default function Home() {
               </div>
             </div>
 
-            <div className={styles.card}>
-              <div className={styles.row}>
-                <label className={styles.label}>
-                  Google Meet URL (for bot)
-                  <input className={styles.input} value={meetUrl} onChange={(e) => setMeetUrl(e.target.value)} />
-                </label>
-              </div>
-              <div className={styles.row}>
-                <button className={styles.button} onClick={startBot} disabled={busy !== null || !selectedMeetingId}>
-                  Start bot
-                </button>
-                <button className={styles.buttonSecondary} onClick={stopBot} disabled={busy !== null || !botSessionId}>
-                  Stop bot
-                </button>
-                <button
-                  className={styles.buttonSecondary}
-                  onClick={() => selectedMeetingId && refreshBotStatus(selectedMeetingId)}
-                  disabled={busy !== null || !selectedMeetingId}
-                >
-                  Refresh bot status
-                </button>
-                <div className={styles.kv}>
-                  <div className={styles.k}>Bot</div>
-                  <div className={styles.v}>{botStatus ? `${botStatus}${botSessionId ? ` (${botSessionId})` : ""}` : "—"}</div>
+            {botUiEnabled ? (
+              <div className={styles.card}>
+                <div className={styles.row}>
+                  <label className={styles.label}>
+                    Google Meet URL (for bot)
+                    <input className={styles.input} value={meetUrl} onChange={(e) => setMeetUrl(e.target.value)} />
+                  </label>
+                </div>
+                <div className={styles.row}>
+                  <button className={styles.button} onClick={startBot} disabled={busy !== null || !selectedMeetingId}>
+                    Start bot
+                  </button>
+                  <button className={styles.buttonSecondary} onClick={stopBot} disabled={busy !== null || !botSessionId}>
+                    Stop bot
+                  </button>
+                  <button
+                    className={styles.buttonSecondary}
+                    onClick={() => selectedMeetingId && refreshBotStatus(selectedMeetingId)}
+                    disabled={busy !== null || !selectedMeetingId}
+                  >
+                    Refresh bot status
+                  </button>
+                  <div className={styles.kv}>
+                    <div className={styles.k}>Bot</div>
+                    <div className={styles.v}>{botStatus ? `${botStatus}${botSessionId ? ` (${botSessionId})` : ""}` : "—"}</div>
+                  </div>
+                </div>
+                <div className={styles.summaryText}>
+                  Bot note: this is a prototype. The meeting host may need to admit the bot. Captions must be available in the meeting.
                 </div>
               </div>
-              <div className={styles.summaryText}>
-                Bot note: this is a prototype. The meeting host may need to admit the bot. Captions must be available in the meeting.
-              </div>
-            </div>
+            ) : null}
 
             <div className={styles.card}>
               <div className={styles.row}>
@@ -826,14 +839,16 @@ export default function Home() {
                       </label>
                     </div>
                     <div className={styles.row}>
-                      <label className={styles.checkboxRow}>
-                        <input
-                          type="checkbox"
-                          checked={includeTranscriptInShare}
-                          onChange={(e) => setIncludeTranscriptInShare(e.target.checked)}
-                        />
-                        Include transcript
-                      </label>
+                      {showIncludeTranscriptOption ? (
+                        <label className={styles.checkboxRow}>
+                          <input
+                            type="checkbox"
+                            checked={includeTranscriptInShare}
+                            onChange={(e) => setIncludeTranscriptInShare(e.target.checked)}
+                          />
+                          Include transcript
+                        </label>
+                      ) : null}
                       <button className={styles.buttonSecondary} onClick={saveProjectChannels} disabled={busy !== null || !selectedProjectId}>
                         {busy === "share" ? "Saving..." : "Save channels"}
                       </button>
