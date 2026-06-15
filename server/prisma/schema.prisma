@@ -29,6 +29,7 @@ model User {
   projectsOwned Project[]      @relation("project_owner")
   memberships   ProjectMember[]
   meetings      Meeting[]      @relation("meeting_creator")
+  featureDocuments FeatureDocument[] @relation("feature_document_creator")
 }
 
 model Project {
@@ -43,6 +44,7 @@ model Project {
 
   members   ProjectMember[]
   meetings  Meeting[]
+  featureDocuments FeatureDocument[]
 
   @@index([ownerId])
 }
@@ -72,10 +74,13 @@ model Meeting {
   endedAt        DateTime?
   transcriptText String            @default("")
   summaryJson    Json?
+  summaryRawJson Json?
+  summaryRawText String?
   summaryModel   String?
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
   chunks         TranscriptChunk[]
+  topics         MeetingTopic[]
 
   @@index([startedAt])
   @@index([projectId, startedAt])
@@ -92,4 +97,39 @@ model TranscriptChunk {
   createdAt DateTime @default(now())
 
   @@index([meetingId, at])
+}
+
+model MeetingTopic {
+  id               String   @id @default(cuid())
+  meetingId        String
+  meeting          Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  normalizedTopic  String
+  displayTopic     String
+  summaryPoints    String[] @default([])
+  discussionPoints String[] @default([])
+  otherPoints      String[] @default([])
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([meetingId, normalizedTopic])
+  @@index([meetingId])
+  @@index([normalizedTopic])
+}
+
+model FeatureDocument {
+  id               String   @id @default(cuid())
+  projectId        String
+  project          Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdById      String
+  createdBy        User     @relation("feature_document_creator", fields: [createdById], references: [id], onDelete: Cascade)
+  title            String
+  prompt           String
+  documentText     String
+  model            String?
+  sourceMeetingIds String[] @default([])
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([projectId, createdAt])
+  @@index([createdById, createdAt])
 }

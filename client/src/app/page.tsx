@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import styles from "./page.module.css";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
@@ -37,12 +38,12 @@ type Meeting = {
   id: string;
   title: string | null;
   projectId: string;
+  createdAt: string;
   startedAt: string;
   endedAt: string | null;
   transcriptText: string;
   summaryJson: unknown | null;
   summaryModel: string | null;
-  createdAt: string;
   updatedAt: string;
 };
 
@@ -64,6 +65,16 @@ type MeetingSummary = {
 
 type User = { id: string; email: string; name?: string | null };
 type Project = { id: string; name: string; updatedAt: string; ownerId: string; slackChannelEmail?: string | null; teamsChannelEmail?: string | null };
+type FeatureDocumentMeeting = { id: string; title: string | null; endedAt: string | null; updatedAt: string };
+type SavedFeatureDocument = {
+  id: string;
+  title: string;
+  prompt: string;
+  model: string | null;
+  sourceMeetingIds: string[];
+  createdAt: string;
+  updatedAt: string;
+};
 
 export default function Home() {
   const apiBase = useMemo(() => process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000", []);
@@ -78,6 +89,7 @@ export default function Home() {
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+  const [showProjectSettings, setShowProjectSettings] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
   const [projectSlackEmail, setProjectSlackEmail] = useState("");
   const [projectTeamsEmail, setProjectTeamsEmail] = useState("");
@@ -94,12 +106,19 @@ export default function Home() {
   const [chunks, setChunks] = useState<TranscriptChunk[]>([]);
   const [activeTab, setActiveTab] = useState<"transcript" | "summary">("transcript");
   const [showRawSummary, setShowRawSummary] = useState(false);
-  const [busy, setBusy] = useState<null | "create" | "send" | "finalize" | "refresh" | "share">(null);
+  const [busy, setBusy] = useState<null | "create" | "send" | "finalize" | "refresh" | "share" | "delete" | "featureDoc" | "saveFeatureDoc">(null);
   const [error, setError] = useState<string>("");
   const [meetUrl, setMeetUrl] = useState("");
   const [botSessionId, setBotSessionId] = useState<string>("");
   const [botStatus, setBotStatus] = useState<string>("");
   const [includeTranscriptInShare, setIncludeTranscriptInShare] = useState(true);
+  const [featurePrompt, setFeaturePrompt] = useState("");
+  const [featureDocument, setFeatureDocument] = useState("");
+  const [featureDocumentModel, setFeatureDocumentModel] = useState("");
+  const [featureDocumentMeetings, setFeatureDocumentMeetings] = useState<FeatureDocumentMeeting[]>([]);
+  const [featureDocumentCopied, setFeatureDocumentCopied] = useState(false);
+  const [featureDocumentSavedId, setFeatureDocumentSavedId] = useState("");
+  const [savedFeatureDocuments, setSavedFeatureDocuments] = useState<SavedFeatureDocument[]>([]);
 
   useEffect(() => {
     if (!token) return;
@@ -117,6 +136,14 @@ export default function Home() {
     void refreshSelected(selectedMeetingId);
   }, [token, selectedMeetingId]);
 
+  useEffect(() => {
+    if (!token || !selectedProjectId) {
+      setSavedFeatureDocuments([]);
+      return;
+    }
+    void refreshFeatureDocuments(selectedProjectId);
+  }, [token, selectedProjectId]);
+
   function applyToken(nextToken: string) {
     const t = nextToken.trim();
     if (!t) {
@@ -125,10 +152,14 @@ export default function Home() {
       setUser(null);
       setProjects([]);
       setSelectedProjectId("");
+      setShowProjectSettings(false);
       setProjectSlackEmail("");
       setProjectTeamsEmail("");
       setMeetings([]);
       clearSelectedMeeting();
+      clearFeatureDocument();
+      setFeaturePrompt("");
+      setSavedFeatureDocuments([]);
       return;
     }
     localStorage.setItem(TOKEN_STORAGE_KEY, t);
@@ -150,6 +181,14 @@ export default function Home() {
     setShowRawSummary(false);
     setBotSessionId("");
     setBotStatus("");
+  }
+
+  function clearFeatureDocument() {
+    setFeatureDocument("");
+    setFeatureDocumentModel("");
+    setFeatureDocumentMeetings([]);
+    setFeatureDocumentCopied(false);
+    setFeatureDocumentSavedId("");
   }
 
   async function apiFetch(path: string, init?: RequestInit) {
@@ -237,6 +276,18 @@ export default function Home() {
     }
   }
 
+  async function refreshFeatureDocuments(projectId: string) {
+    if (!token) return;
+    try {
+      const res = await apiFetch(`/api/projects/${projectId}/feature-documents`);
+      if (!res.ok) throw new Error(await res.text());
+      const data = (await res.json()) as { documents: SavedFeatureDocument[] };
+      setSavedFeatureDocuments(data.documents);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load saved feature documents");
+    }
+  }
+
   async function createMeeting() {
     if (!token) {
       setError("Please login first.");
@@ -319,6 +370,61 @@ export default function Home() {
     }
   }
 
+  async function regenerateSummary() {
+    if (!selectedMeetingId) return;
+    await finalize();
+  }
+
+  async function deleteMeeting() {
+    if (!token || !selectedMeetingId) return;
+    const confirmed = window.confirm("Delete this meeting permanently?");
+    if (!confirmed) return;
+    const password = window.prompt("Enter your password to delete this meeting:");
+    if (!password) return;
+
+    setError("");
+    setBusy("delete");
+    try {
+      const res = await apiFetch(`/api/meetings/${selectedMeetingId}`, {
+        method: "DELETE",
+        body: JSON.stringify({ password }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      clearSelectedMeeting();
+      await refreshMeetings();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to delete meeting");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function deleteProject() {
+    if (!token || !selectedProjectId) return;
+    const selectedProject = projects.find((p) => p.id === selectedProjectId);
+    const confirmed = window.confirm(`Delete project "${selectedProject?.name ?? "this project"}" permanently?`);
+    if (!confirmed) return;
+    const password = window.prompt("Enter your password to delete this project:");
+    if (!password) return;
+
+    setError("");
+    setBusy("delete");
+    try {
+      const res = await apiFetch(`/api/projects/${selectedProjectId}`, {
+        method: "DELETE",
+        body: JSON.stringify({ password }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      clearSelectedMeeting();
+      setSelectedProjectId("");
+      await refreshMeAndData();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to delete project");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function shareToEmail(to: string) {
     if (!selectedMeetingId) return;
     if (!to.trim()) {
@@ -336,6 +442,142 @@ export default function Home() {
       if (!res.ok) throw new Error(await res.text());
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to share by email");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function generateFeatureDocument() {
+    if (!token) {
+      setError("Please login first.");
+      return;
+    }
+    if (!selectedProjectId) {
+      setError("Select a project first.");
+      return;
+    }
+    if (!featurePrompt.trim()) {
+      setError("Enter a feature or document prompt first.");
+      return;
+    }
+
+    setError("");
+    setBusy("featureDoc");
+    setFeatureDocumentCopied(false);
+    try {
+      const res = await apiFetch(`/api/projects/${selectedProjectId}/feature-document`, {
+        method: "POST",
+        body: JSON.stringify({ prompt: featurePrompt.trim() }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+
+      const data = (await res.json()) as {
+        document: string;
+        model: string;
+        meetings: FeatureDocumentMeeting[];
+      };
+      setFeatureDocument(data.document);
+      setFeatureDocumentModel(data.model);
+      setFeatureDocumentMeetings(data.meetings);
+      setActiveTab("summary");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to generate feature document");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function copyFeatureDocument() {
+    if (!featureDocument) return;
+    try {
+      await navigator.clipboard.writeText(featureDocument);
+      setFeatureDocumentCopied(true);
+      window.setTimeout(() => setFeatureDocumentCopied(false), 1800);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to copy document");
+    }
+  }
+
+  async function saveFeatureDocument() {
+    if (!token) {
+      setError("Please login first.");
+      return;
+    }
+    if (!selectedProjectId) {
+      setError("Select a project first.");
+      return;
+    }
+    if (!featureDocument.trim()) {
+      setError("Generate a feature document first.");
+      return;
+    }
+
+    setError("");
+    setBusy("saveFeatureDoc");
+    try {
+      const res = await apiFetch(`/api/projects/${selectedProjectId}/feature-documents`, {
+        method: "POST",
+        body: JSON.stringify({
+          prompt: featurePrompt.trim() || "Feature review document",
+          document: featureDocument,
+          model: featureDocumentModel || undefined,
+          sourceMeetingIds: featureDocumentMeetings.map((meeting) => meeting.id),
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+
+      const data = (await res.json()) as {
+        document: {
+          id: string;
+          title: string;
+          prompt: string;
+          model: string | null;
+          sourceMeetingIds: string[];
+          createdAt: string;
+          updatedAt: string;
+        };
+      };
+
+      setFeatureDocumentSavedId(data.document.id);
+      setSavedFeatureDocuments((current) => [
+        data.document,
+        ...current.filter((item) => item.id !== data.document.id),
+      ]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to save feature document");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function sendFeatureDocument(target: "slack" | "teams") {
+    if (!token) {
+      setError("Please login first.");
+      return;
+    }
+    if (!selectedProjectId) {
+      setError("Select a project first.");
+      return;
+    }
+    if (!featureDocument.trim()) {
+      setError("Generate a feature document first.");
+      return;
+    }
+
+    setError("");
+    setBusy("share");
+    try {
+      const res = await apiFetch(`/api/projects/${selectedProjectId}/feature-documents/send`, {
+        method: "POST",
+        body: JSON.stringify({
+          target,
+          title: featureDocument.split(/\r?\n/).find((line) => line.trim())?.replace(/^#+\s*/, "").trim() || undefined,
+          document: featureDocument,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : `Failed to send document to ${target}`);
     } finally {
       setBusy(null);
     }
@@ -490,11 +732,13 @@ export default function Home() {
     if (!q) return meetings;
     return meetings.filter((m) => {
       const title = (m.title ?? "untitled").toLowerCase();
-      return title.includes(q) || m.id.toLowerCase().includes(q);
+      const startedAt = new Date(m.startedAt).toLocaleString().toLowerCase();
+      return title.includes(q) || m.id.toLowerCase().includes(q) || startedAt.includes(q);
     });
   }, [meetings, search]);
 
   const selectedInList = useMemo(() => meetings.find((m) => m.id === selectedMeetingId) ?? null, [meetings, selectedMeetingId]);
+  const selectedProject = useMemo(() => projects.find((p) => p.id === selectedProjectId) ?? null, [projects, selectedProjectId]);
 
   const dtf = useMemo(
     () =>
@@ -584,6 +828,9 @@ export default function Home() {
           <div className={styles.headerRight}>
             <div className={styles.apiPill}>API: {apiBase}</div>
             {user ? <div className={styles.apiPill}>{user.email}</div> : null}
+            <Link href="/feature-documents" className={`${styles.buttonSecondary} ${styles.buttonLink}`}>
+              Feature documents
+            </Link>
             <button className={styles.buttonSecondary} onClick={logout} disabled={busy !== null}>
               Logout
             </button>
@@ -606,7 +853,10 @@ export default function Home() {
                   onChange={(e) => {
                     const nextProjectId = e.target.value;
                     setSelectedProjectId(nextProjectId);
+                    setShowProjectSettings(false);
                     clearSelectedMeeting();
+                    clearFeatureDocument();
+                    setSavedFeatureDocuments([]);
                     const p = projects.find((x) => x.id === nextProjectId);
                     setProjectSlackEmail(p?.slackChannelEmail ?? "");
                     setProjectTeamsEmail(p?.teamsChannelEmail ?? "");
@@ -620,12 +870,42 @@ export default function Home() {
                   ))}
                 </select>
               </label>
-              <input
-                className={styles.input}
-                placeholder="Search meetings…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+              {selectedProject ? (
+                <div className={styles.row}>
+                  <button className={styles.chipButton} onClick={() => setShowProjectSettings((value) => !value)} disabled={busy !== null}>
+                    {showProjectSettings ? "Hide project settings" : "Project settings"}
+                  </button>
+                </div>
+              ) : null}
+              {selectedProject && showProjectSettings ? (
+                <div className={styles.card}>
+                  <div className={styles.kv}>
+                    <div className={styles.k}>Project</div>
+                    <div className={styles.v}>{selectedProject.name}</div>
+                  </div>
+                  <div className={styles.summaryText}>
+                    Only the project owner can delete this project. You will be asked for your password before deletion.
+                  </div>
+                  <div className={styles.row}>
+                    <button
+                      className={styles.buttonDanger}
+                      onClick={deleteProject}
+                      disabled={busy !== null || selectedProject.ownerId !== user?.id}
+                    >
+                      {busy === "delete" ? "Deleting..." : "Delete project"}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              <label className={styles.label}>
+                Search meetings
+                <input
+                  className={styles.input}
+                  placeholder="Search by title, id, or date…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </label>
               <div className={styles.row}>
                 <input
                   className={styles.input}
@@ -693,6 +973,16 @@ export default function Home() {
               <div className={styles.contentActions}>
                 <button className={styles.button} onClick={finalize} disabled={busy !== null || !selectedMeetingId}>
                   {busy === "finalize" ? "Summarizing..." : "Finalize + summarize"}
+                </button>
+                <button
+                  className={styles.buttonSecondary}
+                  onClick={regenerateSummary}
+                  disabled={busy !== null || !selectedMeetingId || !meeting?.summaryJson}
+                >
+                  {busy === "finalize" ? "Regenerating..." : "Regenerate summary"}
+                </button>
+                <button className={styles.buttonDanger} onClick={deleteMeeting} disabled={busy !== null || !selectedMeetingId}>
+                  {busy === "delete" ? "Deleting..." : "Delete meeting"}
                 </button>
               </div>
             </div>
@@ -811,6 +1101,107 @@ export default function Home() {
                 </>
               ) : (
                 <div className={styles.summaryWrap}>
+                  <div className={styles.card}>
+                    <div className={styles.row}>
+                      <label className={styles.label}>
+                        Feature / client review prompt
+                        <textarea
+                          className={styles.textarea}
+                          placeholder="Example: Create a client-ready document for the Slack and Teams sharing feature, covering current agreed behavior, latest wording, open questions, and next steps."
+                          value={featurePrompt}
+                          onChange={(e) => setFeaturePrompt(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <div className={styles.row}>
+                      <button
+                        className={styles.button}
+                        onClick={generateFeatureDocument}
+                        disabled={busy !== null || !selectedProjectId || !featurePrompt.trim()}
+                      >
+                        {busy === "featureDoc" ? "Generating..." : "Generate feature document"}
+                      </button>
+                      <button
+                        className={styles.buttonSecondary}
+                        onClick={copyFeatureDocument}
+                        disabled={busy !== null || !featureDocument}
+                      >
+                        {featureDocumentCopied ? "Copied" : "Copy document"}
+                      </button>
+                      <button
+                        className={styles.buttonSecondary}
+                        onClick={saveFeatureDocument}
+                        disabled={busy !== null || !featureDocument}
+                      >
+                        {busy === "saveFeatureDoc" ? "Saving..." : featureDocumentSavedId ? "Saved" : "Save document"}
+                      </button>
+                      <button
+                        className={styles.button}
+                        onClick={() => sendFeatureDocument("slack")}
+                        disabled={busy !== null || !featureDocument || !projectSlackEmail.trim()}
+                      >
+                        {busy === "share" ? "Sending..." : "Send doc to Slack"}
+                      </button>
+                      <button
+                        className={styles.buttonSecondary}
+                        onClick={() => sendFeatureDocument("teams")}
+                        disabled={busy !== null || !featureDocument || !projectTeamsEmail.trim()}
+                      >
+                        {busy === "share" ? "Sending..." : "Send doc to Teams"}
+                      </button>
+                    </div>
+                    <div className={styles.summaryText}>
+                      Uses finalized meetings from the selected project only. When older notes conflict with newer ones, the latest finalized meeting wording is treated as the source of truth.
+                    </div>
+                    {featureDocument ? (
+                      <div className={styles.summaryDoc}>
+                        <div className={styles.summaryTitle}>Feature Review Document</div>
+                        <div className={styles.summaryMeta}>
+                          <span>Project: {selectedProject?.name ?? "—"}</span>
+                          <span className={styles.dot}>•</span>
+                          <span>Model: {featureDocumentModel || "—"}</span>
+                          <span className={styles.dot}>•</span>
+                          <span>Meetings used: {featureDocumentMeetings.length}</span>
+                        </div>
+                        <div className={styles.summarySection}>
+                          <div className={styles.summarySectionTitle}>Generated Document</div>
+                          <div className={styles.summaryText}>{featureDocument}</div>
+                        </div>
+                        <div className={styles.summarySection}>
+                          <div className={styles.summarySectionTitle}>Source Meetings</div>
+                          {featureDocumentMeetings.length ? (
+                            <ul className={styles.summaryList}>
+                              {featureDocumentMeetings.map((source) => (
+                                <li key={`${source.id}-${source.updatedAt}`} className={styles.summaryListItem}>
+                                  {(source.title ?? "Untitled meeting") + " • " + (source.endedAt ? dtf.format(new Date(source.endedAt)) : "Not finalized")}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <div className={styles.summaryText}>—</div>
+                          )}
+                        </div>
+                        <div className={styles.summarySection}>
+                          <div className={styles.summarySectionTitle}>Saved Documents</div>
+                          {savedFeatureDocuments.length ? (
+                            <ul className={styles.summaryList}>
+                              {savedFeatureDocuments.map((doc) => (
+                                <li key={`${doc.id}-${doc.updatedAt}`} className={styles.summaryListItem}>
+                                  {doc.title}{" "}
+                                  <span className={styles.muted}>
+                                    ({dtf.format(new Date(doc.updatedAt))}{doc.model ? ` • ${doc.model}` : ""})
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <div className={styles.summaryText}>No saved feature documents yet.</div>
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+
                   <div className={styles.shareCard}>
                     <div className={styles.row}>
                       <div className={styles.kv}>

@@ -99,7 +99,8 @@
 }
 
 .button,
-.buttonSecondary {
+.buttonSecondary,
+.buttonDanger {
   height: 40px;
   padding: 0 14px;
   border-radius: 10px;
@@ -119,8 +120,36 @@
   color: #e6e7ea;
 }
 
+.buttonDanger {
+  background: rgba(127, 29, 29, 0.9);
+  color: #fff;
+  border-color: rgba(248, 113, 113, 0.5);
+}
+
+.buttonLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.chipButton {
+  height: 28px;
+  padding: 0 10px;
+  margin: 8px 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(230, 231, 234, 0.9);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .button:disabled,
-.buttonSecondary:disabled {
+.buttonSecondary:disabled,
+.buttonDanger:disabled,
+.chipButton:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
